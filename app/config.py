@@ -30,6 +30,12 @@ class Settings:
     psi_api_key: str | None = os.getenv("PSI_API_KEY") or None
     psi_timeout_s: int = _int("PSI_TIMEOUT_S", 90)       # PSI often takes 20-40s
 
+    # Vision LLM (any OpenAI-compatible /chat/completions endpoint). See .env.example.
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.deepinfra.com/v1/openai")
+    llm_api_key: str | None = os.getenv("LLM_API_KEY") or None
+    llm_model: str = os.getenv("LLM_MODEL", "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8")
+    llm_timeout_s: int = _int("LLM_TIMEOUT_S", 60)
+
     # Browser
     nav_timeout_ms: int = _int("NAV_TIMEOUT_MS", 30_000)
     max_links_to_check: int = _int("MAX_LINKS_TO_CHECK", 20)

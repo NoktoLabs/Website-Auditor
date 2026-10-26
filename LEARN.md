@@ -226,3 +226,27 @@ A score is a **product decision**, so every rule is written down and tested (`te
 - **Top issues** are ranked by *impact*, roughly (points lost × check weight × category weight), so the report leads with the fix that moves the score most.
 
 Interview angle: *"How do you make a score trustworthy?"* Explicit rules, no penalty for missing data, minimum evidence, and tests that pin the numbers.
+
+
+---
+
+## 14. Day 3b: the vision LLM judge (`app/ai/judge.py`)
+
+**What it does:** sends the desktop and mobile screenshots plus a few *measured facts* to a vision model and gets back a filled-in form, `UXJudgement`, with five 1–5 ratings (offer clarity, CTA clarity, trust feel, mobile experience, design freshness), each with a reason and the visual evidence for it. Those become 5 normal `design.*` checks, so scoring and the report treat them like any other check.
+
+**The core production-LLM pattern: schema → validate → repair once → fail gracefully**
+1. **Schema:** the Pydantic model generates a JSON Schema, sent as `response_format` so the API constrains the reply.
+2. **Validate:** `UXJudgement.model_validate_json(...)`. A score of 9 or a missing field fails here, not in your report.
+3. **Repair once:** send the model its own bad answer plus the exact validation error, and ask again.
+4. **Fail gracefully:** still invalid? Raise, and the pipeline records a warning and returns the audit without a Design score (marked *partial*). An LLM outage never kills an audit.
+Extra robustness: strip ```json fences, and if a host rejects `json_schema` (HTTP 400), fall back to plain `json_object` mode.
+
+**Grounding:** the prompt includes facts our rules measured ("WhatsApp: WARN, only on /contact") and says *never contradict them*. The model judges; the code knows.
+
+**Provider-agnostic:** we only speak the OpenAI `/chat/completions` format, which DeepInfra, Together, OpenRouter, Gemini and OpenAI all accept. Meta retired its hosted Llama API on 6 July 2026; code hard-wired to it would be dead. Switching provider here means changing 3 lines in `.env`.
+
+**Cost control:** screenshots are downscaled and JPEG-compressed before sending (about 3x fewer bytes in our test), temperature is 0, and every audit records `ai_usage` (model, tokens, calls, latency). On Day 6 you'll multiply that by price to get **cost per audit**, a number interviewers love.
+
+**Testing LLM code without an LLM:** `judge_screenshots(..., post=fake)` takes the HTTP function as a parameter. `tests/test_judge.py` fakes 6 situations (clean, fenced, invalid-then-repaired, host without json_schema, never valid, bad API key) offline and for free.
+
+**Honest limitation, worth saying in interviews:** the 1–5 ratings are only as good as the model. Day 6's eval job is to rate 30 sites yourself and measure how often the model is within ±1 of you.

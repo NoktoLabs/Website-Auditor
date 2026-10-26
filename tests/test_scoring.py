@@ -28,12 +28,12 @@ def test_info_is_ignored_not_failed():
 
 
 def test_missing_category_renormalises():
-    # Only SEO (100) and Trust (0) have data: (100*20 + 0*25) / 45 = 44
+    # Only SEO (100) and Trust (0) have data: (100*15 + 0*25) / 40 = 37.5 -> 38
     checks = [chk("a", C.SEO, S.PASS, 3), chk("b", C.TRUST, S.FAIL, 3),
               chk("p", C.PERFORMANCE, S.INFO, 3)]
     sc = score_audit(checks)
-    assert sc.overall == 44
-    assert set(sc.missing) == {"performance", "mobile", "tech"}
+    assert sc.overall == 38
+    assert set(sc.missing) == {"performance", "mobile", "tech", "design"}
 
 
 def test_weight_zero_never_scored():
@@ -43,10 +43,10 @@ def test_weight_zero_never_scored():
 
 def test_top_issues_rank_by_impact():
     checks = [
-        chk("seo.lang", C.SEO, S.WARN, 1),          # 0.5*1*20 = 10
+        chk("seo.lang", C.SEO, S.WARN, 1),          # 0.5*1*15 = 7.5
         chk("trust.whatsapp", C.TRUST, S.FAIL, 2),  # 1.0*2*25 = 50
         chk("tech.console", C.TECH, S.WARN, 1),     # 0.5*1*10 = 5
-        chk("perf.lcp", C.PERFORMANCE, S.FAIL, 3),  # 1.0*3*25 = 75
+        chk("perf.lcp", C.PERFORMANCE, S.FAIL, 3),  # 1.0*3*20 = 60
         chk("seo.ok", C.SEO, S.PASS, 3),
     ]
     assert top_issues(checks) == ["perf.lcp", "trust.whatsapp", "seo.lang", "tech.console"]

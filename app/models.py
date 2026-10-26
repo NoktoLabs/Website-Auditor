@@ -38,6 +38,7 @@ class Category(str, Enum):
     MOBILE = "mobile"
     TRUST = "trust"      # trust & conversion: can a visitor contact / believe you?
     TECH = "tech"
+    DESIGN = "design"    # judged by the vision LLM from screenshots (ai/judge.py)
 
 
 class AuditState(str, Enum):
@@ -162,6 +163,7 @@ class Audit(BaseModel):
     pagespeed: dict[str, PageSpeedResult] = {}   # keyed by strategy
     checks: list[CheckResult] = []
     score: AuditScore | None = None
+    ai_usage: dict | None = None                  # model, tokens, latency of the LLM call(s)
     warnings: list[str] = []                      # non-fatal problems (e.g. PSI timed out)
     error: str | None = None
 

@@ -30,10 +30,11 @@ POINTS = {Status.PASS: 1.0, Status.WARN: 0.5, Status.FAIL: 0.0}
 # Trust is weighted as high as performance on purpose: for a local Indian business,
 # "can I call / WhatsApp / believe them?" loses more customers than a slow paint.
 CATEGORY_WEIGHTS: dict[Category, int] = {
-    Category.PERFORMANCE: 25,
+    Category.PERFORMANCE: 20,
     Category.TRUST: 25,
-    Category.SEO: 20,
-    Category.MOBILE: 20,
+    Category.SEO: 15,
+    Category.MOBILE: 15,
+    Category.DESIGN: 15,   # vision LLM; marked missing (partial score) when the AI is off
     Category.TECH: 10,
 }
 

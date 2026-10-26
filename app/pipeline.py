@@ -2,7 +2,7 @@
 pipeline.py — the conductor. Runs every stage in the right order and handles failure.
 
     URL ─┬─> fetch_page (Playwright)  ─┐
-         └─> fetch_both (PageSpeed)   ─┴─> run_all_checks ─> score_audit ─> Audit
+         └─> fetch_both (PageSpeed)   ─┴─> run_all_checks ─> judge_screenshots (LLM) ─> score_audit ─> Audit
                (these two run AT THE SAME TIME)
 
 LESSON 1: Concurrency is the cheapest speed-up.
@@ -22,7 +22,9 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from app.ai.judge import judge_screenshots, judgement_to_checks
 from app.checks import PageContext, run_all_checks
+from app.config import settings
 from app.fetch import FetchError, fetch_page
 from app.models import Audit, AuditState, PageSnapshot
 from app.pagespeed import fetch_both
@@ -33,7 +35,9 @@ def new_audit_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
-async def run_audit(url: str, audit_id: str | None = None, use_pagespeed: bool = True) -> Audit:
+async def run_audit(
+    url: str, audit_id: str | None = None, use_pagespeed: bool = True, use_ai: bool = True
+) -> Audit:
     audit = Audit(id=audit_id or new_audit_id(), url=url, state=AuditState.RUNNING)
     start = time.perf_counter()
 
@@ -67,6 +71,22 @@ async def run_audit(url: str, audit_id: str | None = None, use_pagespeed: bool =
 
     ctx = PageContext(snapshot=snapshot, pagespeed=audit.pagespeed)
     audit.checks = run_all_checks(ctx)
+
+    # --- Stage 4: vision LLM judges the screenshots (optional, never fatal) ---
+    if use_ai and settings.llm_api_key and snapshot.desktop_screenshot:
+        title = next((c.value for c in audit.checks if c.id == "seo.title"), None)
+        try:
+            judgement, usage = await judge_screenshots(
+                snapshot.desktop_screenshot, snapshot.mobile_screenshot, audit.checks, title
+            )
+            audit.checks.extend(judgement_to_checks(judgement))
+            audit.ai_usage = {**usage, "business_guess": judgement.business_guess,
+                              "biggest_visual_issue": judgement.biggest_visual_issue}
+        except Exception as e:
+            audit.warnings.append(f"AI design review unavailable: {e}")
+    elif use_ai and not settings.llm_api_key:
+        audit.warnings.append("AI design review skipped: set LLM_API_KEY in .env")
+
     audit.score = score_audit(audit.checks)
     audit.final_url = snapshot.final_url
     audit.desktop_screenshot = snapshot.desktop_screenshot

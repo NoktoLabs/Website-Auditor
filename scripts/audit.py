@@ -24,6 +24,7 @@ def main() -> int:
     p =argparse.ArgumentParser(description="Nokto website auditor")
     p.add_argument("url")
     p.add_argument("--no-psi", action="store_true", help="skip Google PageSpeed (faster)")
+    p.add_argument("--no-ai", action="store_true", help="skip the vision LLM design review")
     p.add_argument("--json", type=Path, help="write the full audit JSON here")
     args = p.parse_args()
 
@@ -34,7 +35,7 @@ def main() -> int:
         return 2
 
     print(f"Auditing {url} ...")
-    audit = asyncio.run(run_audit(url, use_pagespeed=not args.no_psi))
+    audit = asyncio.run(run_audit(url, use_pagespeed=not args.no_psi, use_ai=not args.no_ai))
 
     if audit.error:
         print(f"FAILED: {audit.error}")
@@ -55,6 +56,10 @@ def main() -> int:
         if c.fix:
             print(f"     -> {c.fix}")
 
+    if audit.ai_usage:
+        u = audit.ai_usage
+        print(f"\nAI ({u['model']}): sees '{u['business_guess']}'. Biggest visual issue: {u['biggest_visual_issue']}")
+        print(f"   {u['prompt_tokens']}+{u['completion_tokens']} tokens, {u['calls']} call(s), {u.get('latency_ms')}ms")
     print(f"\nSummary: {audit.summary()}")
     sc = audit.score
     if sc:
