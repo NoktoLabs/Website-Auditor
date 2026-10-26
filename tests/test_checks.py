@@ -104,6 +104,20 @@ def test_overflow_detected_when_viewport_present():
     assert v["mobile.horizontal_scroll"] == Status.FAIL
 
 
+@pytest.mark.parametrize("text, expected", [
+    # Regression from the nokto.in eval: a verb is not social proof.
+    ("We review your current site and tools.", Status.WARN),
+    ("Our case studies show the outcome.", Status.WARN),
+    ("What our clients say: great work!", Status.PASS),
+    ("Rated 4.9 out of 5 by 120 customers", Status.PASS),
+    ("★★★★★ Fast delivery", Status.PASS),
+])
+def test_testimonials_needs_strong_signal(text, expected):
+    html = f"<html><body><p>{text}</p></body></html>"
+    v = verdicts(snapshot("good_site.html", html=html))
+    assert v["trust.testimonials"] == expected
+
+
 def test_pagespeed_parsing(psi_mobile):
     assert psi_mobile.performance_score == 42
     assert psi_mobile.lcp_ms == pytest.approx(5320.4)

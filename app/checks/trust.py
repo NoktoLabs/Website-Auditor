@@ -94,10 +94,23 @@ def social(ctx: PageContext):
 
 @check("trust.testimonials", TRUST, "Reviews / testimonials", weight=2)
 def testimonials(ctx: PageContext):
-    pattern = r"\b(testimonials?|reviews?|what (our )?(clients|customers) say|happy (clients|customers)|rated)\b"
-    m = re.search(pattern, ctx.text, re.I)
-    if m:
-        return result(PASS, f"Social proof section detected ('{m.group(0)}').")
+    # EVAL FIX (found on nokto.in): the old pattern matched the bare word "review", so
+    # "We review your current site" counted as social proof. A bare verb/noun is not
+    # evidence. We now need a strong signal: an explicit section phrase, a star/score
+    # rating, or Review/AggregateRating structured data.
+    strong = re.search(
+        r"\btestimonials?\b|what (our )?(clients|customers|people) (say|said)|"
+        r"(customer|client|google) reviews\b|client stories|kind words|"
+        r"★{3,}|\b[3-5](\.\d)?\s*(/\s*5|out of 5|stars?)\b|\brated [3-5](\.\d)?\b",
+        ctx.text, re.I,
+    )
+    if strong:
+        return result(PASS, f"Social proof detected ('{strong.group(0)}').", value=strong.group(0))
+    if '"aggregaterating"' in ctx.snapshot.html.lower() or '"@type":"review"' in ctx.snapshot.html.lower().replace(" ", ""):
+        return result(PASS, "Review / rating structured data found.")
+    if re.search(r"\bcase stud(y|ies)\b", ctx.text, re.I):
+        return result(WARN, "Case studies shown, but no client quotes or ratings.",
+                      "Add 2-3 short quotes with the client's name and business under each case study.")
     return result(WARN, "No reviews or testimonials found.",
                   "Add 3-5 real customer reviews (or embed your Google reviews) near the top.")
 
