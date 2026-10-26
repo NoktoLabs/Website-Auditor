@@ -211,3 +211,18 @@ This is the **seed of your eval set**. On Day 6, you'll do this with 30 real sit
 The pattern: **run → disagree → write a failing test → fix → test passes**. Every fix above has a regression test in `tests/test_checks.py`, so it can't silently come back. That loop *is* evals, and it's what makes an AI or automation system trustworthy.
 
 New concept in `fetch.py`: **sitemap discovery**. When the homepage has no crawlable links, `sitemap.xml` is the only map of the site. We parse its `<loc>` entries, follow one level of sitemap *index*, and treat `www.` and bare domains as the same site.
+
+
+---
+
+## 13. Day 3a: scoring (`app/scoring.py`)
+
+A score is a **product decision**, so every rule is written down and tested (`tests/test_scoring.py`):
+
+- **Points:** PASS = 1, WARN = 0.5, FAIL = 0. Check `weight` (1–3) scales them within a category.
+- **INFO is excluded.** Missing data must never count as failure, or a PageSpeed timeout would tank every score.
+- **Category blend:** Performance 25, Trust 25, SEO 20, Mobile 20, Tech 10. Trust is weighted heavily on purpose: for a local business, "can I WhatsApp them?" costs more customers than a slow paint.
+- **Minimum evidence:** a category needs at least 3 points of scored weight, otherwise it's marked `missing` and the score is labelled *partial*. This was found by testing: with PageSpeed skipped, Performance scored 100 from one minor check and inflated a weak site to "81 Good". With the rule, it's "74 Needs work (partial)".
+- **Top issues** are ranked by *impact*, roughly (points lost × check weight × category weight), so the report leads with the fix that moves the score most.
+
+Interview angle: *"How do you make a score trustworthy?"* Explicit rules, no penalty for missing data, minimum evidence, and tests that pin the numbers.

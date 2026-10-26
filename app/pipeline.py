@@ -2,7 +2,7 @@
 pipeline.py — the conductor. Runs every stage in the right order and handles failure.
 
     URL ─┬─> fetch_page (Playwright)  ─┐
-         └─> fetch_both (PageSpeed)   ─┴─> run_all_checks ─> Audit
+         └─> fetch_both (PageSpeed)   ─┴─> run_all_checks ─> score_audit ─> Audit
                (these two run AT THE SAME TIME)
 
 LESSON 1: Concurrency is the cheapest speed-up.
@@ -26,6 +26,7 @@ from app.checks import PageContext, run_all_checks
 from app.fetch import FetchError, fetch_page
 from app.models import Audit, AuditState, PageSnapshot
 from app.pagespeed import fetch_both
+from app.scoring import score_audit
 
 
 def new_audit_id() -> str:
@@ -66,6 +67,7 @@ async def run_audit(url: str, audit_id: str | None = None, use_pagespeed: bool =
 
     ctx = PageContext(snapshot=snapshot, pagespeed=audit.pagespeed)
     audit.checks = run_all_checks(ctx)
+    audit.score = score_audit(audit.checks)
     audit.final_url = snapshot.final_url
     audit.desktop_screenshot = snapshot.desktop_screenshot
     audit.mobile_screenshot = snapshot.mobile_screenshot

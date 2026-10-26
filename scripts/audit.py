@@ -56,6 +56,17 @@ def main() -> int:
             print(f"     -> {c.fix}")
 
     print(f"\nSummary: {audit.summary()}")
+    sc = audit.score
+    if sc:
+        partial = f"  (partial: no data for {', '.join(sc.missing)})" if sc.missing else ""
+        print(f"\nSCORE: {sc.overall}/100 — {sc.grade}{partial}")
+        for name, cs in sc.categories.items():
+            bar = "█" * (cs.score // 10) + "░" * (10 - cs.score // 10)
+            print(f"  {name:<12} {bar} {cs.score:>3}  {cs.grade}")
+        by_id = {c.id: c for c in audit.checks}
+        print("\nTop fixes:")
+        for i, cid in enumerate(sc.top_issues, 1):
+            print(f"  {i}. {by_id[cid].title} — {by_id[cid].fix}")
     print(f"Screenshots: {audit.desktop_screenshot} | {audit.mobile_screenshot}")
     if args.json:
         args.json.write_text(audit.model_dump_json(indent=2))

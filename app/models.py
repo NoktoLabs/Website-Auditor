@@ -122,6 +122,26 @@ class CheckResult(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Stage 4 output: scores (see scoring.py for the rules).
+# ---------------------------------------------------------------------------
+
+class CategoryScore(BaseModel):
+    score: int          # 0-100
+    grade: str
+    checks_scored: int
+    fails: int
+    warns: int
+
+
+class AuditScore(BaseModel):
+    overall: int                            # 0-100
+    grade: str                              # Excellent / Good / Needs work / Poor
+    categories: dict[str, CategoryScore]
+    top_issues: list[str]                   # check ids, biggest impact first
+    missing: list[str] = []                 # categories with no scorable data (partial score)
+
+
+# ---------------------------------------------------------------------------
 # The whole audit — this is what the API returns and what we store.
 # ---------------------------------------------------------------------------
 
@@ -141,6 +161,7 @@ class Audit(BaseModel):
     mobile_screenshot: str | None = None
     pagespeed: dict[str, PageSpeedResult] = {}   # keyed by strategy
     checks: list[CheckResult] = []
+    score: AuditScore | None = None
     warnings: list[str] = []                      # non-fatal problems (e.g. PSI timed out)
     error: str | None = None
 
