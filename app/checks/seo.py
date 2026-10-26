@@ -6,6 +6,7 @@ and its `fix` is written so it can go straight into the client report.
 """
 
 import json
+from urllib.parse import urljoin, urlsplit
 
 from app.checks.base import PageContext, check, result
 from app.models import Category, Status
@@ -159,3 +160,29 @@ def lang(ctx: PageContext):
         return result(PASS, f"<html lang='{value}'>.", value=value)
     return result(WARN, "No lang attribute on <html>.",
                   "Add lang='en' (or 'te', 'hi') so Google and screen readers know the language.")
+
+
+@check("seo.crawlable_links", SEO, "Links Google can follow", weight=2)
+def crawlable_links(ctx: PageContext):
+    # EVAL FIX (found on aquapzone.in): the "Enter Water World / Enter Solar World" buttons
+    # navigate with JavaScript, not <a href>. Google discovers pages by following hrefs,
+    # so from the homepage it can't reach either section.
+    home = urlsplit(ctx.snapshot.final_url)
+    bare = (home.hostname or "").removeprefix("www.")
+    internal = {
+        urljoin(ctx.snapshot.final_url, h).split("#")[0].rstrip("/")
+        for h in ctx.all_hrefs
+        if h and not h.startswith(("#", "mailto:", "tel:", "javascript:"))
+        and (urlsplit(urljoin(ctx.snapshot.final_url, h)).hostname or "").removeprefix("www.") == bare
+    } - {ctx.snapshot.final_url.rstrip("/")}
+    if internal:
+        return result(PASS, f"Homepage links to {len(internal)} internal page(s) with real links.",
+                      value=len(internal))
+    # set of ids: a <button onclick> matches both selectors and must count once
+    buttons = len({id(el) for el in ctx.soup.select("button, [onclick], [role=button]")})
+    detail = "Homepage has no normal links to other pages on the site"
+    if buttons:
+        detail += f" — its {buttons} button(s) navigate with JavaScript, which Google doesn't follow"
+    return result(FAIL, detail + ".",
+                  "Use real <a href='/water'> links for navigation (style them as buttons if needed).",
+                  {"internal_links": 0, "buttons": buttons})

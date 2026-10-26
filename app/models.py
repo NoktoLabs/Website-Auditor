@@ -56,6 +56,13 @@ class LinkCheck(BaseModel):
     status_code: int | None  # None = request itself failed (DNS, timeout...)
 
 
+class ExtraPage(BaseModel):
+    """An inner page (contact/about/section) rendered so trust checks see what visitors see."""
+    url: str
+    status_code: int | None
+    html: str = Field(repr=False)
+
+
 class PageSnapshot(BaseModel):
     """Everything Playwright collected. Checks read from this; they never hit the network."""
 
@@ -72,6 +79,8 @@ class PageSnapshot(BaseModel):
     robots_txt_status: int | None = None
     robots_txt: str | None = Field(default=None, repr=False)
     sitemap_status: int | None = None
+    sitemap_urls: list[str] = []
+    extra_pages: list[ExtraPage] = []   # inner pages; trust checks search these too
     checked_links: list[LinkCheck] = []
 
 

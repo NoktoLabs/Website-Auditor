@@ -33,6 +33,7 @@ class Settings:
     # Browser
     nav_timeout_ms: int = _int("NAV_TIMEOUT_MS", 30_000)
     max_links_to_check: int = _int("MAX_LINKS_TO_CHECK", 20)
+    max_extra_pages: int = _int("MAX_EXTRA_PAGES", 2)  # contact/about pages rendered for trust checks
 
     # Storage
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "data")))

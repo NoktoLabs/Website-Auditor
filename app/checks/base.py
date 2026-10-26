@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
 from typing import Callable
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -47,6 +48,34 @@ class PageContext:
     @cached_property
     def all_hrefs(self) -> list[str]:
         return [a.get("href", "").strip() for a in self.soup.find_all("a", href=True)]
+
+    @cached_property
+    def pages(self) -> list[tuple[str, str, list[str]]]:
+        """(label, visible text, hrefs) for the homepage FIRST, then each inner page.
+        Trust checks search all of them, so a contact page counts — but they can still
+        tell whether something is on the homepage or buried one click away."""
+        out = [("homepage", self.text, self.all_hrefs)]
+        for extra in self.snapshot.extra_pages:
+            soup = BeautifulSoup(extra.html, "lxml")
+            hrefs = [a.get("href", "").strip() for a in soup.find_all("a", href=True)]
+            for tag in soup(["script", "style", "noscript", "template"]):
+                tag.decompose()
+            label = urlsplit(extra.url).path or "/"
+            out.append((label, " ".join(soup.get_text(" ").split()), hrefs))
+        return out
+
+    def find_in_pages(self, test: Callable[[str, list[str]], object]):
+        """Run test(text, hrefs) on each page; return (page_label, match) for the first hit."""
+        for label, text, hrefs in self.pages:
+            hit = test(text, hrefs)
+            if hit:
+                return label, hit
+        return None, None
+
+    @property
+    def pages_checked(self) -> str:
+        n = len(self.pages)
+        return "the homepage" if n == 1 else f"the homepage and {n - 1} inner page(s)"
 
     def meta(self, name: str) -> str | None:
         """<meta name=...> or <meta property=...> content, or None."""

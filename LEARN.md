@@ -195,3 +195,19 @@ This is the **seed of your eval set**. On Day 6, you'll do this with 30 real sit
 
 1. **LLM vision judge.** Send both screenshots and a few facts to a vision model and get back a Pydantic `UXJudgement` (CTA clarity, offer clarity, design freshness and trust feel, each scored 1–5 with a reason).
 2. **Scoring engine.** Weighted 0–100 per category from `CheckResult.status × weight`.
+
+
+---
+
+## 12. Eval-driven fixes (from running it on real sites)
+
+| Site | Tool said | Reality | Fix |
+|---|---|---|---|
+| nokto.in | Testimonials PASS | Matched the verb "review" | Needs a testimonials phrase, a rating, or review schema |
+| aquapzone.in | No phone/WhatsApp/email/map | Homepage is a Water/Solar gateway; contact lives on inner pages | Render up to 2 inner pages (contact/about first, found via links **or sitemap.xml**) and search them too. Phone/WhatsApp only one click away = WARN, not PASS |
+| aquapzone.in | Image formats FAIL | The only image was `logo.png` | Ignore logos/icons; FAIL needs at least 3 content images |
+| aquapzone.in | *(nothing)* | "Enter Water/Solar World" are JS buttons, not links, so Google can't follow them | New check `seo.crawlable_links` |
+
+The pattern: **run → disagree → write a failing test → fix → test passes**. Every fix above has a regression test in `tests/test_checks.py`, so it can't silently come back. That loop *is* evals, and it's what makes an AI or automation system trustworthy.
+
+New concept in `fetch.py`: **sitemap discovery**. When the homepage has no crawlable links, `sitemap.xml` is the only map of the site. We parse its `<loc>` entries, follow one level of sitemap *index*, and treat `www.` and bare domains as the same site.
