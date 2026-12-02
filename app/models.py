@@ -38,6 +38,7 @@ class Category(str, Enum):
     MOBILE = "mobile"
     TRUST = "trust"      # trust & conversion: can a visitor contact / believe you?
     TECH = "tech"
+    DESIGN = "design"    # judged by the vision LLM from screenshots (ai/judge.py)
 
 
 class AuditState(str, Enum):
@@ -56,6 +57,13 @@ class LinkCheck(BaseModel):
     status_code: int | None  # None = request itself failed (DNS, timeout...)
 
 
+class ExtraPage(BaseModel):
+    """An inner page (contact/about/section) rendered so trust checks see what visitors see."""
+    url: str
+    status_code: int | None
+    html: str = Field(repr=False)
+
+
 class PageSnapshot(BaseModel):
     """Everything Playwright collected. Checks read from this; they never hit the network."""
 
@@ -72,6 +80,8 @@ class PageSnapshot(BaseModel):
     robots_txt_status: int | None = None
     robots_txt: str | None = Field(default=None, repr=False)
     sitemap_status: int | None = None
+    sitemap_urls: list[str] = []
+    extra_pages: list[ExtraPage] = []   # inner pages; trust checks search these too
     checked_links: list[LinkCheck] = []
 
 
@@ -113,6 +123,26 @@ class CheckResult(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Stage 4 output: scores (see scoring.py for the rules).
+# ---------------------------------------------------------------------------
+
+class CategoryScore(BaseModel):
+    score: int          # 0-100
+    grade: str
+    checks_scored: int
+    fails: int
+    warns: int
+
+
+class AuditScore(BaseModel):
+    overall: int                            # 0-100
+    grade: str                              # Excellent / Good / Needs work / Poor
+    categories: dict[str, CategoryScore]
+    top_issues: list[str]                   # check ids, biggest impact first
+    missing: list[str] = []                 # categories with no scorable data (partial score)
+
+
+# ---------------------------------------------------------------------------
 # The whole audit — this is what the API returns and what we store.
 # ---------------------------------------------------------------------------
 
@@ -132,6 +162,8 @@ class Audit(BaseModel):
     mobile_screenshot: str | None = None
     pagespeed: dict[str, PageSpeedResult] = {}   # keyed by strategy
     checks: list[CheckResult] = []
+    score: AuditScore | None = None
+    ai_usage: dict | None = None                  # model, tokens, latency of the LLM call(s)
     warnings: list[str] = []                      # non-fatal problems (e.g. PSI timed out)
     error: str | None = None
 

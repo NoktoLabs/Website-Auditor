@@ -100,6 +100,7 @@ def get_summary(audit_id: str):
         "state": audit.state,
         "duration_ms": audit.duration_ms,
         "counts": audit.summary(),
+        "score": audit.score,
         "pagespeed": {k: v.performance_score for k, v in audit.pagespeed.items()},
         "problems": [{"id": c.id, "status": c.status, "detail": c.detail, "fix": c.fix}
                      for c in problems],

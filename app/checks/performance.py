@@ -87,12 +87,17 @@ def image_formats(ctx: PageContext):
     paths = [urlsplit(s).path.lower() for s in srcs if s and not s.startswith("data:")]
     if not paths:
         return result(INFO, "No images to evaluate.")
-    legacy = [p for p in paths if p.endswith((".jpg", ".jpeg", ".png", ".gif", ".bmp"))]
+    # EVAL FIX (found on aquapzone.in): a single logo.png made this FAIL. Logos/icons are
+    # tiny and often need PNG transparency — not where the weight is. Ignore them, and
+    # don't FAIL a page over one or two images.
+    icon_words = ("logo", "icon", "favicon", "sprite")
+    legacy = [p for p in paths if p.endswith((".jpg", ".jpeg", ".png", ".gif", ".bmp"))
+              and not any(w in p.rsplit("/", 1)[-1] for w in icon_words)]
     modern = [p for p in paths if p.endswith((".webp", ".avif", ".svg"))]
     value = {"legacy": len(legacy), "modern": len(modern), "total": len(paths)}
     if not legacy:
-        return result(PASS, "Images use modern formats (or are served via an optimising CDN).", value=value)
+        return result(PASS, "Content images use modern formats (logos/icons excluded).", value=value)
     share = len(legacy) / len(paths)
-    status = WARN if share < 0.6 else FAIL
+    status = FAIL if share >= 0.6 and len(legacy) >= 3 else WARN
     return result(status, f"{len(legacy)} of {len(paths)} images are JPG/PNG/GIF.",
                   "Convert to WebP/AVIF — typically 25-50% smaller with the same quality.", value)

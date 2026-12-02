@@ -22,6 +22,8 @@ LESSON 3: Separate COLLECTING from JUDGING.
 from __future__ import annotations
 
 import asyncio
+import html
+import re
 import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -29,7 +31,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.async_api import APIRequestContext, Browser, async_playwright
 
 from app.config import settings
-from app.models import LinkCheck, PageSnapshot
+from app.models import ExtraPage, LinkCheck, PageSnapshot
 
 DESKTOP = {"width": 1440, "height": 900}
 # iPhone-12-ish. We set is_mobile + has_touch so sites serve their mobile layout.
@@ -64,14 +66,14 @@ async def fetch_page(url: str, audit_id: str) -> PageSnapshot:
         finally:
             await browser.close()
 
-    final_url, status_code, html, load_ms, console_errors, desktop_path, extras = desktop
+    final_url, status_code, page_html, load_ms, console_errors, desktop_path, extras = desktop
     mobile_path, h_scroll = mobile
 
     return PageSnapshot(
         requested_url=url,
         final_url=final_url,
         status_code=status_code,
-        html=html,
+        html=page_html,
         load_ms=load_ms,
         desktop_screenshot=str(desktop_path),
         mobile_screenshot=str(mobile_path) if mobile_path else None,
@@ -121,7 +123,7 @@ async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
     await page.wait_for_timeout(1500)
 
     final_url = page.url
-    html = await page.content()  # the RENDERED DOM, not the raw server response
+    page_html = await page.content()  # the RENDERED DOM, not the raw server response
     await page.screenshot(path=str(shot_path), full_page=False)  # above-the-fold only
 
     # Collect same-site links from the rendered page for the broken-link check.
@@ -131,16 +133,31 @@ async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
 
     # context.request shares cookies with the page and is NOT blocked by CORS.
     extras = await _collect_site_files(context.request, final_url, hrefs)
-
     extras["broken_resources"] = broken_resources[:20]
+    home_js_errors = js_errors[:20]  # snapshot now: the listeners keep firing on inner pages
+
+    # EVAL FIX (found on aquapzone.in): the homepage was a "choose Water / Solar" gateway
+    # with no contact details, so trust checks failed even though the inner pages have them.
+    # A real visitor clicks through, so we also render the 1-2 pages most likely to hold
+    # contact info. Note: we reuse the SAME tab after the homepage screenshot is taken.
+    extra_pages = []
+    for extra_url in _pick_extra_pages(final_url, hrefs, extras["sitemap_urls"]):
+        try:
+            r = await page.goto(extra_url, wait_until="load", timeout=settings.nav_timeout_ms)
+            await page.wait_for_timeout(800)
+            extra_pages.append(ExtraPage(url=page.url, status_code=r.status if r else None,
+                                         html=await page.content()))
+        except Exception:
+            continue  # an inner page failing must not fail the audit
+    extras["extra_pages"] = extra_pages
 
     await context.close()
     return (
         final_url,
         response.status if response else None,
-        html,
+        page_html,
         load_ms,
-        js_errors[:20],
+        home_js_errors,
         shot_path,
         extras,
     )
@@ -179,40 +196,75 @@ async def _collect_site_files(req: APIRequestContext, base_url: str, hrefs: list
 
     robots, sitemap, *link_results = await asyncio.gather(
         _get(req, f"{origin}/robots.txt", want_body=True),
-        _get(req, f"{origin}/sitemap.xml"),
+        _get(req, f"{origin}/sitemap.xml", want_body=True),
         *[_get(req, link, head=True) for link in links],
     )
 
     # If sitemap.xml 404s, robots.txt may point to the real one (e.g. /sitemap_index.xml).
-    sitemap_status = sitemap[0]
+    sitemap_status, sitemap_body = sitemap
     robots_status, robots_body = robots
     if sitemap_status != 200 and robots_status == 200 and robots_body:
         for line in robots_body.splitlines():
             if line.lower().startswith("sitemap:"):
                 alt = line.split(":", 1)[1].strip()
-                sitemap_status = (await _get(req, alt))[0]
+                sitemap_status, sitemap_body = await _get(req, alt, want_body=True)
                 break
+
+    # A sitemap INDEX lists other sitemaps, not pages: follow the first one.
+    sitemap_urls = _sitemap_locs(sitemap_body)
+    if sitemap_body and "<sitemapindex" in sitemap_body and sitemap_urls:
+        sitemap_urls = _sitemap_locs((await _get(req, sitemap_urls[0], want_body=True))[1])
 
     return {
         "robots_txt_status": robots_status,
         "robots_txt": robots_body[:5000] if robots_body else None,
         "sitemap_status": sitemap_status,
+        "sitemap_urls": sitemap_urls[:200],
         "checked_links": [
             LinkCheck(url=link, status_code=res[0]) for link, res in zip(links, link_results)
         ],
     }
 
 
+LOC_RE = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.I | re.S)
+# Pages most likely to hold phone / address / WhatsApp, best first.
+CONTACT_HINTS = ("contact", "reach", "get-in-touch", "enquir", "about", "location")
+
+
+def _sitemap_locs(body: str | None) -> list[str]:
+    return [html.unescape(u) for u in LOC_RE.findall(body or "")]
+
+
+def _bare_host(url: str) -> str:
+    """'www.aquapzone.in' and 'aquapzone.in' are the same site."""
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def _pick_extra_pages(home_url: str, hrefs: list[str], sitemap_urls: list[str]) -> list[str]:
+    home = home_url.rstrip("/")
+    candidates = [u for u in _internal_links(home_url, hrefs) + [
+        u for u in sitemap_urls if _bare_host(u) == _bare_host(home_url)
+    ] if u.rstrip("/") != home]
+    candidates = list(dict.fromkeys(candidates))  # de-duplicate, keep order
+
+    picked = [u for hint in CONTACT_HINTS for u in candidates if hint in u.lower()]
+    picked = list(dict.fromkeys(picked))
+    if not picked:
+        # Gateway pages (aquapzone.in): no contact page found, so sample the first section pages.
+        picked = candidates
+    return picked[: settings.max_extra_pages]
+
+
 def _internal_links(base_url: str, hrefs: list[str]) -> list[str]:
-    """Absolute, de-duplicated, same-host http(s) links, without #fragments."""
-    host = urlsplit(base_url).hostname
+    """Absolute, de-duplicated, same-site http(s) links, without #fragments."""
+    host = _bare_host(base_url)
     seen: dict[str, None] = {}  # dict keeps insertion order = stable results
     for href in hrefs:
         if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
             continue
         absolute = urljoin(base_url, href).split("#")[0]
         parts = urlsplit(absolute)
-        if parts.scheme in ("http", "https") and parts.hostname == host:
+        if parts.scheme in ("http", "https") and _bare_host(absolute) == host:
             seen[absolute] = None
     return list(seen)
 

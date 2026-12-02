@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from app.checks import PageContext, run_all_checks
-from app.models import LinkCheck, PageSnapshot, Status
+from app.models import ExtraPage, LinkCheck, PageSnapshot, Status
 from app.pagespeed import parse_psi
 
 FIX = Path(__file__).parent / "fixtures"
@@ -89,7 +89,7 @@ def test_bad_site_flags_real_problems():
         "mobile.viewport": Status.FAIL,
         "mobile.horizontal_scroll": Status.INFO,  # not measurable without a viewport tag
         "tech.broken_resources": Status.FAIL,
-        "perf.image_formats": Status.FAIL,    # all jpg/png
+        "perf.image_formats": Status.WARN,    # 2 content jpg/png (logo.png ignored)
         "tech.broken_links": Status.WARN,
         "tech.console_errors": Status.WARN,
     }
@@ -102,6 +102,55 @@ def test_overflow_detected_when_viewport_present():
         "<head>", '<head><meta name="viewport" content="width=device-width, initial-scale=1">')
     v = verdicts(snapshot("good_site.html", html=html, mobile_horizontal_scroll=True))
     assert v["mobile.horizontal_scroll"] == Status.FAIL
+
+
+@pytest.mark.parametrize("text, expected", [
+    # Regression from the nokto.in eval: a verb is not social proof.
+    ("We review your current site and tools.", Status.WARN),
+    ("Our case studies show the outcome.", Status.WARN),
+    ("What our clients say: great work!", Status.PASS),
+    ("Rated 4.9 out of 5 by 120 customers", Status.PASS),
+    ("★★★★★ Fast delivery", Status.PASS),
+])
+def test_testimonials_needs_strong_signal(text, expected):
+    html = f"<html><body><p>{text}</p></body></html>"
+    v = verdicts(snapshot("good_site.html", html=html))
+    assert v["trust.testimonials"] == expected
+
+
+GATEWAY_HOME = """<html lang="en"><head><meta name="viewport" content="width=device-width">
+<title>AquaPzone Enterprises | Water & Solar</title></head><body>
+<h1>Pure Water, Engineered.</h1><button onclick="go('/water')">Enter Water World</button>
+<h1>Sunlight, Unleashed.</h1><button onclick="go('/solar')">Enter Solar World</button>
+<img src="/logo.png" alt="logo"><a href="https://nokto.in">Made by Nokto</a></body></html>"""
+
+CONTACT_PAGE = """<html><body><h1>Contact</h1><a href="tel:+919000000000">Call</a>
+<a href="https://wa.me/919000000000">WhatsApp</a><a href="mailto:info@aquapzone.in">Email</a>
+<a href="https://maps.app.goo.gl/xyz">Map</a><a href="https://instagram.com/aquapzone">IG</a>
+<p>&copy; 2026 AquaPzone</p></body></html>"""
+
+
+def test_gateway_homepage_uses_inner_pages():
+    """Regression from the aquapzone.in eval: contact info lives one click away."""
+    snap = snapshot("good_site.html", html=GATEWAY_HOME, checked_links=[],
+                    extra_pages=[ExtraPage(url="https://example.in/contact", status_code=200, html=CONTACT_PAGE)])
+    v = verdicts(snap)
+    assert v["trust.phone"] == Status.WARN        # exists, but not on the homepage
+    assert v["trust.whatsapp"] == Status.WARN
+    assert v["trust.email"] == Status.PASS
+    assert v["trust.location"] == Status.PASS
+    assert v["trust.social"] == Status.PASS
+    assert v["trust.copyright_year"] == Status.PASS
+    assert v["seo.crawlable_links"] == Status.FAIL  # JS buttons, no hrefs
+    assert v["perf.image_formats"] == Status.PASS   # only a logo.png
+
+
+def test_no_contact_anywhere_still_fails():
+    snap = snapshot("good_site.html", html=GATEWAY_HOME, extra_pages=[
+        ExtraPage(url="https://example.in/water", status_code=200, html="<html><body>Water</body></html>")])
+    v = verdicts(snap)
+    assert v["trust.phone"] == Status.FAIL
+    assert v["trust.whatsapp"] == Status.FAIL
 
 
 def test_pagespeed_parsing(psi_mobile):
