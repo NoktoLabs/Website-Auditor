@@ -3,6 +3,7 @@ Run an audit from the terminal — no server needed. Best way to develop and deb
 
     python -m scripts.audit nokto.in
     python -m scripts.audit nokto.in --no-psi        # skip PageSpeed (fast, ~10s)
+    python -m scripts.audit nokto.in --no-ai         # skip the Claude design review
     python -m scripts.audit nokto.in --json out.json # save the full result
 """
 
@@ -24,7 +25,15 @@ def main() -> int:
     p =argparse.ArgumentParser(description="Nokto website auditor")
     p.add_argument("url")
     p.add_argument("--no-psi", action="store_true", help="skip Google PageSpeed (faster)")
+<<<<<<< Updated upstream
     p.add_argument("--no-ai", action="store_true", help="skip the vision LLM design review")
+=======
+<<<<<<< Updated upstream
+    p.add_argument("--no-ai", action="store_true", help="skip the vision LLM design review")
+=======
+    p.add_argument("--no-ai", action="store_true", help="skip the AI design review")
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
     p.add_argument("--json", type=Path, help="write the full audit JSON here")
     args = p.parse_args()
 
@@ -61,6 +70,10 @@ def main() -> int:
         print(f"\nAI ({u['model']}): sees '{u['business_guess']}'. Biggest visual issue: {u['biggest_visual_issue']}")
         print(f"   {u['prompt_tokens']}+{u['completion_tokens']} tokens, {u['calls']} call(s), {u.get('latency_ms')}ms")
     print(f"\nSummary: {audit.summary()}")
+<<<<<<< Updated upstream
+=======
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
     sc = audit.score
     if sc:
         partial = f"  (partial: no data for {', '.join(sc.missing)})" if sc.missing else ""
@@ -72,6 +85,23 @@ def main() -> int:
         print("\nTop fixes:")
         for i, cid in enumerate(sc.top_issues, 1):
             print(f"  {i}. {by_id[cid].title} — {by_id[cid].fix}")
+<<<<<<< Updated upstream
+=======
+=======
+    if audit.judgement:
+        j = audit.judgement
+        print(f"AI sees: {j.business_summary}  |  Biggest visual issue: {j.biggest_visual_issue}")
+    if audit.score:
+        sc = audit.score
+        cats = "  ".join(f"{c.category.value} {c.score if c.score is not None else '—'}"
+                         for c in sc.categories)
+        print(f"\nSCORE {sc.overall}/100 — {sc.grade}{' (partial)' if sc.partial else ''}  |  {cats}")
+        print(f"Headline: {sc.headline}")
+        by_id = {c.id: c for c in audit.checks}
+        for i, cid in enumerate(sc.top_fixes, 1):
+            print(f"  Fix {i}: {by_id[cid].title} -> {by_id[cid].fix}")
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
     print(f"Screenshots: {audit.desktop_screenshot} | {audit.mobile_screenshot}")
     if args.json:
         args.json.write_text(audit.model_dump_json(indent=2))

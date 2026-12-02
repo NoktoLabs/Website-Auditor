@@ -26,6 +26,16 @@ CREATE TABLE IF NOT EXISTS audits (
     data        TEXT NOT NULL      -- full Audit as JSON
 );
 CREATE INDEX IF NOT EXISTS idx_audits_url ON audits(url);
+CREATE TABLE IF NOT EXISTS leads (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id      TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    whatsapp      TEXT NOT NULL,     -- normalised: 91XXXXXXXXXX
+    business_name TEXT,
+    url           TEXT,
+    score         INTEGER,
+    created_at    TEXT NOT NULL
+);
 """
 
 
@@ -68,3 +78,17 @@ def recent(limit: int = 20) -> list[Audit]:
             "SELECT data FROM audits ORDER BY created_at DESC LIMIT ?", (limit,)
         ).fetchall()
     return [Audit.model_validate_json(r[0]) for r in rows]
+
+
+def save_lead(audit_id: str, name: str, whatsapp: str, business_name: str | None,
+              url: str | None, score: int | None) -> None:
+    """One row per unlock. This table IS the sales pipeline: who, which site, what score."""
+    from datetime import datetime, timezone
+
+    with _conn() as c:
+        c.execute(
+            """INSERT INTO leads (audit_id, name, whatsapp, business_name, url, score, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (audit_id, name, whatsapp, business_name, url, score,
+             datetime.now(timezone.utc).isoformat()),
+        )

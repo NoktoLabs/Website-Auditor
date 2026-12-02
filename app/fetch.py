@@ -26,12 +26,21 @@ import html
 import re
 import time
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
 from playwright.async_api import APIRequestContext, Browser, async_playwright
 
 from app.config import settings
+<<<<<<< Updated upstream
 from app.models import ExtraPage, LinkCheck, PageSnapshot
+=======
+<<<<<<< Updated upstream
+from app.models import ExtraPage, LinkCheck, PageSnapshot
+=======
+from app.models import LinkCheck, PageSnapshot, Step
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
 
 DESKTOP = {"width": 1440, "height": 900}
 # iPhone-12-ish. We set is_mobile + has_touch so sites serve their mobile layout.
@@ -51,17 +60,33 @@ class FetchError(RuntimeError):
     """The page could not be loaded at all (DNS failure, timeout, connection refused)."""
 
 
-async def fetch_page(url: str, audit_id: str) -> PageSnapshot:
+StepCallback = Callable[[Step], None]
+
+
+def _noop(_step: Step) -> None:
+    pass
+
+
+async def fetch_page(url: str, audit_id: str, on_step: StepCallback | None = None) -> PageSnapshot:
+    """`on_step` is called as each milestone finishes, so the UI can tick steps live
+    (desktop and mobile run in parallel, so steps can finish in any order)."""
     settings.screenshot_dir.mkdir(parents=True, exist_ok=True)
     shots = settings.screenshot_dir
+    emit = on_step or _noop
+    shots_taken: set[str] = set()
+
+    def shot_done(kind: str) -> None:
+        shots_taken.add(kind)
+        if len(shots_taken) == 2:
+            emit(Step.SCREENSHOTS)
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         try:
             # Desktop pass and mobile pass run IN PARALLEL — two tabs, one browser.
             desktop, mobile = await asyncio.gather(
-                _desktop_pass(browser, url, shots / f"{audit_id}_desktop.png"),
-                _mobile_pass(browser, url, shots / f"{audit_id}_mobile.png"),
+                _desktop_pass(browser, url, shots / f"{audit_id}_desktop.png", emit, shot_done),
+                _mobile_pass(browser, url, shots / f"{audit_id}_mobile.png", emit, shot_done),
             )
         finally:
             await browser.close()
@@ -83,7 +108,8 @@ async def fetch_page(url: str, audit_id: str) -> PageSnapshot:
     )
 
 
-async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
+async def _desktop_pass(browser: Browser, url: str, shot_path: Path,
+                        emit: StepCallback = _noop, shot_done: Callable[[str], None] = _noop):
     context = await browser.new_context(viewport=DESKTOP, user_agent=DESKTOP_UA)
     page = await context.new_page()
 
@@ -118,6 +144,7 @@ async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
         await context.close()
         raise FetchError(f"Could not load {url}: {e}") from e
     load_ms = int((time.perf_counter() - start) * 1000)
+    emit(Step.OPEN)
 
     # Give lazy JS (sliders, popups, late-rendered content) a moment.
     await page.wait_for_timeout(1500)
@@ -125,6 +152,7 @@ async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
     final_url = page.url
     page_html = await page.content()  # the RENDERED DOM, not the raw server response
     await page.screenshot(path=str(shot_path), full_page=False)  # above-the-fold only
+    shot_done("desktop")
 
     # Collect same-site links from the rendered page for the broken-link check.
     hrefs: list[str] = await page.eval_on_selector_all(
@@ -133,6 +161,14 @@ async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
 
     # context.request shares cookies with the page and is NOT blocked by CORS.
     extras = await _collect_site_files(context.request, final_url, hrefs)
+<<<<<<< Updated upstream
+=======
+<<<<<<< Updated upstream
+=======
+    emit(Step.GOOGLE)
+
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
     extras["broken_resources"] = broken_resources[:20]
     home_js_errors = js_errors[:20]  # snapshot now: the listeners keep firing on inner pages
 
@@ -163,7 +199,8 @@ async def _desktop_pass(browser: Browser, url: str, shot_path: Path):
     )
 
 
-async def _mobile_pass(browser: Browser, url: str, shot_path: Path):
+async def _mobile_pass(browser: Browser, url: str, shot_path: Path,
+                       emit: StepCallback = _noop, shot_done: Callable[[str], None] = _noop):
     context = await browser.new_context(
         viewport=MOBILE, user_agent=MOBILE_UA, is_mobile=True, has_touch=True,
         device_scale_factor=2,
@@ -173,6 +210,7 @@ async def _mobile_pass(browser: Browser, url: str, shot_path: Path):
         await page.goto(url, wait_until="load", timeout=settings.nav_timeout_ms)
         await page.wait_for_timeout(1500)
         await page.screenshot(path=str(shot_path), full_page=False)
+        shot_done("mobile")
         # Classic broken-mobile symptom: content wider than the screen -> sideways scrolling.
         # GOTCHA (found by testing!): in mobile emulation window.innerWidth GROWS to fit
         # overflowing content (1408 on a 390 screen), so comparing against it never fails.
@@ -180,6 +218,7 @@ async def _mobile_pass(browser: Browser, url: str, shot_path: Path):
         h_scroll = await page.evaluate(
             "() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2"
         )
+        emit(Step.PHONE)
         return shot_path, bool(h_scroll)
     except Exception:
         # Mobile pass failing shouldn't kill the whole audit; checks will mark it unknown.

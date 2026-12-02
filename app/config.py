@@ -30,11 +30,27 @@ class Settings:
     psi_api_key: str | None = os.getenv("PSI_API_KEY") or None
     psi_timeout_s: int = _int("PSI_TIMEOUT_S", 90)       # PSI often takes 20-40s
 
+<<<<<<< Updated upstream
+=======
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
     # Vision LLM (any OpenAI-compatible /chat/completions endpoint). See .env.example.
     llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.deepinfra.com/v1/openai")
     llm_api_key: str | None = os.getenv("LLM_API_KEY") or None
     llm_model: str = os.getenv("LLM_MODEL", "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8")
     llm_timeout_s: int = _int("LLM_TIMEOUT_S", 60)
+<<<<<<< Updated upstream
+=======
+=======
+    # Claude (AI design review). Without a key the audit still runs; design is just unscored.
+    anthropic_api_key: str | None = os.getenv("ANTHROPIC_API_KEY") or None
+    anthropic_model: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    judge_timeout_s: int = _int("JUDGE_TIMEOUT_S", 60)
+
+    # Frontend: Nokto's WhatsApp number for "Talk to Nokto" (digits only, with country code)
+    nokto_whatsapp: str = os.getenv("NOKTO_WHATSAPP", "")
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
 
     # Browser
     nav_timeout_ms: int = _int("NAV_TIMEOUT_MS", 30_000)

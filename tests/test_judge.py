@@ -1,4 +1,8 @@
 """
+<<<<<<< Updated upstream
+=======
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
 LESSON: Test LLM code WITHOUT calling the LLM.
 The judge takes a `post` function. Tests pass a fake that returns canned replies,
 so we can check every path — clean answer, messy answer, host that rejects
@@ -115,3 +119,115 @@ def test_judgement_becomes_scored_design_checks():
     assert all(c.category == Category.DESIGN for c in checks)
     # weights 3,3,2,2,1 -> (3 + 0 + 1 + 2 + 0.5) / 11 = 59
     assert score_audit(checks).categories["design"].score == 59
+<<<<<<< Updated upstream
+=======
+=======
+LESSON: test the LLM step WITHOUT calling the LLM.
+We fake the client and its response. That checks everything we own — the request
+we build, how we parse the answer, how a bad answer degrades — for free, offline,
+in milliseconds. Whether Claude's *judgement* is good is a different question,
+answered by evals on real sites (Day 6), not unit tests.
+"""
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.judge import (CRITERIA, TOOL_NAME, JudgeError, JudgeSkipped, design_checks,
+                       judge_design, parse_response, tool_schema)
+from app.models import Category, PageSnapshot, Status, UXJudgement
+
+FIX = Path(__file__).parent / "fixtures"
+
+GOOD_ANSWER = {
+    "business_summary": "Water purifier sales and service",
+    "biggest_visual_issue": "No visible way to contact them without scrolling",
+    "cta_clarity": {"score": 2, "reason": "The only buttons say 'Enter Water World'",
+                    "fix": "Put one bold 'WhatsApp us' button in the first screen."},
+    "offer_clarity": {"score": 4, "reason": "Headline says water purifiers and solar"},
+    "design_freshness": {"score": 3, "reason": "Clean but template-like",
+                         "fix": "Use real photos of your team and work."},
+    "trust_feel": {"score": 3, "reason": "No reviews or photos of real work",
+                   "fix": "Add Google reviews near the top."},
+}
+
+
+def tool_response(answer):
+    return SimpleNamespace(content=[
+        SimpleNamespace(type="text", text="Here is my review."),
+        SimpleNamespace(type="tool_use", name=TOOL_NAME, input=answer),
+    ])
+
+
+class FakeClient:
+    """Mimics anthropic.AsyncAnthropic().messages.create and records the call."""
+
+    def __init__(self, response):
+        self.response, self.calls = response, []
+        self.messages = self
+
+    async def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.response
+
+
+def snap(tmp_path, with_shots=True) -> PageSnapshot:
+    paths = {}
+    if with_shots:
+        for kind in ("desktop", "mobile"):
+            p = tmp_path / f"{kind}.png"
+            p.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+            paths[f"{kind}_screenshot"] = str(p)
+    return PageSnapshot(requested_url="https://example.in/", final_url="https://example.in/",
+                        status_code=200, html=(FIX / "good_site.html").read_text(), load_ms=900, **paths)
+
+
+def test_schema_is_flat_and_has_no_model_field():
+    s = tool_schema()
+    assert "$defs" not in s and "$ref" not in str(s)
+    assert "model" not in s["properties"]
+    assert s["properties"]["cta_clarity"]["properties"]["score"]["maximum"] == 5
+
+
+def test_judge_sends_both_screenshots_and_forces_the_tool(tmp_path):
+    client = FakeClient(tool_response(GOOD_ANSWER))
+    j = asyncio.run(judge_design(snap(tmp_path), client=client))
+    assert j.business_summary == "Water purifier sales and service"
+    call = client.calls[0]
+    assert call["tool_choice"] == {"type": "tool", "name": TOOL_NAME}
+    blocks = call["messages"][0]["content"]
+    assert sum(b["type"] == "image" for b in blocks) == 2
+    assert "Main heading (H1)" in blocks[-1]["text"]
+
+
+def test_no_screenshots_skips(tmp_path):
+    with pytest.raises(JudgeSkipped):
+        asyncio.run(judge_design(snap(tmp_path, with_shots=False), client=FakeClient(None)))
+
+
+def test_bad_answers_raise_judge_error():
+    with pytest.raises(JudgeError):  # score 9 breaks ge=1, le=5
+        parse_response(tool_response({**GOOD_ANSWER, "cta_clarity": {"score": 9, "reason": "x"}}), "m")
+    with pytest.raises(JudgeError):  # model answered in text instead of the tool
+        parse_response(SimpleNamespace(content=[SimpleNamespace(type="text", text="hi")]), "m")
+
+
+def test_design_checks_map_scores_to_statuses():
+    j = UXJudgement.model_validate(GOOD_ANSWER)
+    checks = {c.id: c for c in design_checks(j)}
+    assert checks["design.cta"].status == Status.FAIL          # 2/5
+    assert checks["design.offer"].status == Status.PASS        # 4/5
+    assert checks["design.offer"].fix is None
+    assert checks["design.freshness"].status == Status.WARN    # 3/5
+    assert "(AI 2/5)" in checks["design.cta"].detail
+    assert all(c.category == Category.DESIGN for c in checks.values())
+
+
+def test_missing_review_still_returns_four_info_rows():
+    checks = design_checks(None, "skipped")
+    assert len(checks) == len(CRITERIA)
+    assert all(c.status == Status.INFO for c in checks)
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes

@@ -14,7 +14,13 @@ BackgroundTasks runs the job in the same process after the response is sent.
 Fine for now. When we need many audits at once / survive restarts, we move to a
 real queue (RQ/Celery + Redis) — that's a Week-2 upgrade.
 
-Run:  uvicorn app.main:app      then open http://127.0.0.1:8000/docs
+Run:  uvicorn app.main:app      then open http://127.0.0.1:8000  (the site)
+                                     or   http://127.0.0.1:8000/docs (the API)
+
+LESSON (Day 3): one process serves both the API and the frontend.
+The frontend in web/ is plain HTML/CSS/JS — no build step, no Node. FastAPI serves
+it as static files, mounted LAST so the API routes above it win. Same origin means
+no CORS setup. When traffic grows, put the static files on a CDN; the API is unchanged.
 """
 
 from __future__ import annotations
@@ -24,9 +30,11 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app import store
-from app.models import Audit, AuditCreated, AuditRequest, AuditState
+from app.config import settings
+from app.models import Audit, AuditCreated, AuditRequest, AuditState, UnlockRequest
 from app.pipeline import new_audit_id, run_audit
 from app.urls import UnsafeURLError, prepare_url
 
@@ -37,9 +45,11 @@ async def lifespan(app: FastAPI):
     yield
 
 
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
 app = FastAPI(
     title="Nokto Website Auditor",
-    version="0.1.0",
+    version="0.2.0",
     description="Audits a website for performance, SEO, mobile, trust and tech issues.",
     lifespan=lifespan,
 )
@@ -48,6 +58,15 @@ app = FastAPI(
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/meta")
+def meta():
+    """Public settings the frontend needs."""
+    return {
+        "nokto_whatsapp": settings.nokto_whatsapp or None,
+        "ai_enabled": bool(settings.anthropic_api_key),
+    }
 
 
 @app.post("/audits", response_model=AuditCreated, status_code=202)
@@ -70,7 +89,8 @@ async def _run_and_save(audit_id: str, url: str) -> None:
         running.state = AuditState.RUNNING
         store.save(running)
     try:
-        result = await run_audit(url, audit_id=audit_id)
+        # on_update saves after every finished step -> the frontend's live checklist.
+        result = await run_audit(url, audit_id=audit_id, on_update=store.save)
     except Exception as e:  # last-resort safety net: never leave an audit stuck in "running"
         result = store.get(audit_id) or Audit(id=audit_id, url=url)
         result.state = AuditState.FAILED
@@ -99,6 +119,8 @@ def get_summary(audit_id: str):
         "url": audit.final_url or audit.url,
         "state": audit.state,
         "duration_ms": audit.duration_ms,
+        "score": audit.score.overall if audit.score else None,
+        "grade": audit.score.grade if audit.score else None,
         "counts": audit.summary(),
         "score": audit.score,
         "pagespeed": {k: v.performance_score for k, v in audit.pagespeed.items()},
@@ -115,11 +137,34 @@ def get_screenshot(audit_id: str, kind: str):
         raise HTTPException(status_code=404, detail="kind must be desktop or mobile")
     audit = get_audit(audit_id)
     path = audit.desktop_screenshot if kind == "desktop" else audit.mobile_screenshot
-    if not path or not Path(path).exists():
+    # While the audit is still running the path isn't saved yet, but the file may
+    # already exist — serve it so the "running" screen can show it immediately.
+    path = path or str(settings.screenshot_dir / f"{audit.id}_{kind}.png")
+    if not Path(path).exists():
         raise HTTPException(status_code=404, detail="Screenshot not available")
-    return FileResponse(path, media_type="image/png")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/audits/{audit_id}/unlock")
+def unlock(audit_id: str, body: UnlockRequest):
+    """The WhatsApp gate. Saves the lead and marks the full report unlocked.
+    NOTE: actually SENDING the report on WhatsApp needs the WhatsApp Business API —
+    not wired yet. For now the lead lands in the `leads` table and Nokto follows up."""
+    audit = get_audit(audit_id)
+    if audit.state != AuditState.DONE:
+        raise HTTPException(status_code=409, detail="Audit isn't finished yet")
+    store.save_lead(audit.id, body.name, body.whatsapp, body.business_name,
+                    audit.final_url or audit.url, audit.score.overall if audit.score else None)
+    audit.unlocked = True
+    store.save(audit)
+    return {"ok": True, "whatsapp": body.whatsapp}
 
 
 @app.get("/audits", response_model=list[Audit])
 def list_audits(limit: int = 20):
     return store.recent(min(limit, 100))
+
+
+# Mounted last: anything that isn't an API route above is served from web/.
+if WEB_DIR.exists():
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

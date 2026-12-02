@@ -1,4 +1,4 @@
-# LEARN.md: building an AI website auditor (Days 1–2)
+# LEARN.md: building an AI website auditor (Days 1–3)
 
 Read this alongside the code. Every file also has a `LESSON` block at the top.
 The goal is to understand each decision well enough to defend it in an interview, not just to have working code.
@@ -191,8 +191,9 @@ This is the **seed of your eval set**. On Day 6, you'll do this with 30 real sit
 
 ---
 
-## Next: Day 3
+## 12. Day 3: `judge.py`, the AI design review
 
+<<<<<<< Updated upstream
 1. **LLM vision judge.** Send both screenshots and a few facts to a vision model and get back a Pydantic `UXJudgement` (CTA clarity, offer clarity, design freshness and trust feel, each scored 1–5 with a reason).
 2. **Scoring engine.** Weighted 0–100 per category from `CheckResult.status × weight`.
 
@@ -250,3 +251,84 @@ Extra robustness: strip ```json fences, and if a host rejects `json_schema` (HTT
 **Testing LLM code without an LLM:** `judge_screenshots(..., post=fake)` takes the HTTP function as a parameter. `tests/test_judge.py` fakes 6 situations (clean, fenced, invalid-then-repaired, host without json_schema, never valid, bad API key) offline and for free.
 
 **Honest limitation, worth saying in interviews:** the 1–5 ratings are only as good as the model. Day 6's eval job is to rate 30 sites yourself and measure how often the model is within ±1 of you.
+<<<<<<< Updated upstream
+=======
+=======
+Rules can't answer "is there ONE obvious next step in the first screen?" That needs eyes, so we send Claude both screenshots plus a few facts we already extracted (title, H1, meta description, the first 1,200 characters of text) and ask four **narrow** questions, each scored 1–5 with a reason and a fix:
+
+| Check id | Question |
+|---|---|
+| `design.cta` | Is there ONE obvious next step (call / WhatsApp / book / buy) in the first screen, on desktop AND mobile? |
+| `design.offer` | Within 5 seconds, can a visitor tell what is offered, for whom, and where? |
+| `design.freshness` | Does it look current and professionally made? |
+| `design.trust_feel` | Does it look like a real, established business? |
+
+Plus two free-text fields the results page shows: `business_summary` ("AI sees: Water purifier sales and service") and `biggest_visual_issue`.
+
+**Structured output via a forced tool call.** We describe a tool whose `input_schema` *is* `UXJudgement.model_json_schema()` and set `tool_choice={"type": "tool", "name": ...}`. Claude has to "call" it, so the answer is JSON in exactly our shape. We still run it through Pydantic (`score` must be 1–5), because a schema is a request, not a guarantee. The `Field(description=...)` text in `models.py` is part of the prompt: the model reads it.
+
+**`$ref` inlining.** Pydantic puts nested models in `$defs`. `_inline_refs()` flattens them so the model sees one self-contained schema. Small thing, but this is the kind of detail that makes "it works on my machine" LLM code reliable.
+
+**Score → status:** 4–5 PASS, 3 WARN, 1–2 FAIL. Once converted, design results are ordinary `CheckResult`s, so scoring and the UI need zero special cases. With no API key we still emit the 4 rows as INFO, so the check count is always 36.
+
+**Testing without the LLM.** `tests/test_judge.py` uses a `FakeClient` that records the request and returns a canned response. That tests *our* code (request shape, both images sent, tool forced, bad answers rejected) for free. Whether Claude's *judgement* is good is a different question, answered by evals on real sites (Day 6), not by unit tests.
+
+**Cost:** two screenshots ≈ 2–3k input tokens + ~400 output tokens per audit on Sonnet. Check the current per-token prices on the Anthropic pricing page and multiply. That's your cost per lead, and a good number to know in an interview.
+
+---
+
+## 13. Day 3: `scoring.py`, product decisions written as arithmetic
+
+```
+check points   = pass 1 · warn 0.5 · fail 0     (info = not measured, ignored)
+category score = Σ(points × weight) / Σ(weight of measured checks) × 100
+overall        = weighted average of categories: trust 25, SEO 20, mobile 20, performance 15, design 15, tech 5
+grade          = 90+ Excellent · 75+ Good · 50+ Needs work · <50 Poor
+```
+
+- **Don't fake precision.** If PageSpeed timed out, only 1 of 9 performance weight was measured. A category needs ≥ 50% of its weight measured, otherwise it's "no data" and the overall score is flagged `partial` ("Partial score — speed data unavailable").
+- **Top 3 fixes** = fails before warnings, heavier checks first, and **at most one per category** on the first pass. Otherwise one bad category (often SEO) fills all three slots and the report feels repetitive.
+- **Headline** ("Solid on phones. Weak on trust.") is picked from the best and worst category. It's deterministic, so it's testable, and it costs nothing.
+- Every number is a named constant. When a client asks "why 71?", you can show the exact sum.
+
+---
+
+## 14. Day 3: live progress and the frontend
+
+**Progress.** `pipeline.run_audit(on_update=...)` appends a `Step` to `audit.progress` the moment each milestone finishes. `main.py` passes `store.save`, so every step is written to SQLite and the frontend (polling every 1.5s) ticks its checklist for real. `fetch.py` calls `on_step` from inside the browser passes; desktop and mobile run in parallel, so steps can finish in any order. That's why the UI marks steps from a *set*, not a counter.
+
+**Screenshots before the audit finishes.** The screenshot endpoint falls back to the conventional file path (`data/screenshots/{id}_{kind}.png`), so the running screen shows them as soon as they exist.
+
+**Pipeline shape.** The AI review needs the screenshots but not PageSpeed, so it runs right after the browser, while PSI is still going: `max(browser + AI, PSI)` ≈ 30s instead of 50s.
+
+**Frontend.** `web/` is plain HTML/CSS/JS with no build step, served by FastAPI from the same origin, so there's no CORS. It's mobile-first CSS with one breakpoint at 900px; the unlock gate is a native `<dialog>` that's a bottom sheet on phones and a modal on desktop. The audit id lives in the URL (`?audit=abc123`), so refresh or share re-opens the same report.
+
+**XSS.** Page titles, check details and the AI's text all come from *other people's websites*. Someone could put `<script>` in their `<title>`. Everything from the API goes through `esc()` before `innerHTML`. Know this one for interviews.
+
+**The unlock gate.** `POST /audits/{id}/unlock` validates the number (`UnlockRequest` normalises `+91 98765 43210` / `098765-43210` → `919876543210`), stores a row in `leads`, and sets `audit.unlocked`. **Honest limit:** the API returns all checks either way and the blur is only in the browser. That's fine for a lead magnet, but don't call it security. Actually *sending* the report on WhatsApp needs the WhatsApp Business API and is still to do.
+
+---
+
+## 15. Day 3 homework
+
+1. Set `ANTHROPIC_API_KEY` and run `python -m scripts.audit aquapzone.in`. Do you agree with every design score? Write down the ones you don't. These become eval cases.
+2. Run the same site 3 times. How much do the AI scores move? Variance is a real production problem. Try `temperature=0` in `judge.py` and compare.
+3. Change `CATEGORY_WEIGHTS` so trust counts 40. Which test breaks, and why is that a good thing?
+4. Put `<title><img src=x onerror=alert(1)></title>` in a local test page and audit it with `ALLOW_PRIVATE_HOSTS=1`. Confirm the results page shows the text literally instead of running it.
+5. Open the page on your phone (same Wi-Fi: `uvicorn app.main:app --host 0.0.0.0`, then visit your laptop's IP). Run an audit end to end.
+
+## Interview questions Day 3 adds
+
+- *"How do you get reliable JSON out of an LLM?"* → A forced tool call with a Pydantic schema, then validate anyway and degrade gracefully on failure.
+- *"How do you test code that calls an LLM?"* → Inject the client, fake it in unit tests, and measure judgement quality separately with evals.
+- *"How do you show progress for a 45-second job?"* → Persist milestones as they finish and have the client poll. The next step up is Server-Sent Events.
+
+---
+
+## Next: Day 4
+
+1. **LLM report writer.** Turn checks, scores and the judgement into a client-friendly report (structured output again).
+2. **PDF** in the Nokto theme, sent on WhatsApp after unlock.
+3. **Queue.** Move audits from `BackgroundTasks` to RQ + Redis before running real ad traffic.
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
